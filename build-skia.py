@@ -216,6 +216,10 @@ skia_use_partition_alloc = false
 extra_cflags = ["-sSUPPORT_LONGJMP=wasm"]
 # The patched Dawn backend is not built with -Werror upstream.
 werror = false
+# libgrapheme instead of ICU: no ~8 MB library or icudtl.dat to ship to browsers.
+skia_use_icu = false
+skia_use_client_icu = false
+skia_use_libgrapheme = true
 """
 
 # Platform-specific GN args
@@ -499,6 +503,17 @@ class SkiaBuildScript:
                 colored_print(f"Invalid architecture for {self.platform}: {arch}", Colors.FAIL)
                 sys.exit(1)
 
+    def uses_libgrapheme(self):
+        """wasm graphite always uses libgrapheme; other builds follow USE_LIBGRAPHEME."""
+        return USE_LIBGRAPHEME or self.variant == "graphite"
+
+    def libs(self):
+        """Skia libraries to build and package for the current platform/variant."""
+        libs = LIBS[self.platform]
+        if self.uses_libgrapheme():
+            libs = [lib.replace("skunicode_icu", "skunicode_libgrapheme") for lib in libs]
+        return libs
+
     def build_tmp_dir(self, arch):
         """Get the intermediate ninja/GN output directory for an arch."""
         name = f"{self.platform}_{self.config}_{arch}_{self.variant}"
@@ -686,7 +701,7 @@ class SkiaBuildScript:
         output_dir = self.build_tmp_dir(arch)
         
         # Get the list of libraries for the current platform
-        libs_to_build = LIBS[self.platform]
+        libs_to_build = self.libs()
         
         # On Windows, ninja expects targets without the .lib extension
         if self.platform == "win":
@@ -737,7 +752,7 @@ class SkiaBuildScript:
         dest_dir.mkdir(parents=True, exist_ok=True)
 
         # Copy the libraries
-        for lib in LIBS[self.platform]:
+        for lib in self.libs():
             # M149+ wasm toolchain emits lib<name>.wasm.a; copy to lib<name>.a for compatibility.
             if self.platform == "wasm" and lib.endswith('.a'):
                 src_file = src_dir / f"{lib[:-2]}.wasm.a"
@@ -959,7 +974,7 @@ class SkiaBuildScript:
 
     def package_icu_data(self, dest_dir):
         """Copy ICU data file (icudtl.dat) to package directory."""
-        if USE_LIBGRAPHEME:
+        if self.uses_libgrapheme():
             colored_print("Skipping ICU data packaging (using libgrapheme)", Colors.OKBLUE)
             return
 
@@ -1209,7 +1224,7 @@ if (skia_use_angle) {
             "defines": sorted(defines),
             # Linking needs the JS half of WebGPU from the emdawnwebgpu port file.
             "ldflags": ["--use-port=emdawnwebgpu/emdawnwebgpu.port.py", "-sSUPPORT_LONGJMP=wasm"],
-            "libraries": LIBS["wasm"],
+            "libraries": self.libs(),
         }
         path = self.wasm_graphite_root() / "metadata.json"
         path.write_text(json.dumps(metadata, indent=2) + "\n")

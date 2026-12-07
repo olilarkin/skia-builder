@@ -1654,34 +1654,40 @@ if (skia_use_angle) {
         try:
             import zipfile
             with zipfile.ZipFile(zip_path, 'w', zipfile.ZIP_DEFLATED) as zipf:
-                # Add include directory
-                for root, _, files in os.walk(include_dir):
-                    for file in files:
-                        file_path = Path(root) / file
-                        arcname = file_path.relative_to(BASE_DIR)
-                        zipf.write(file_path, arcname)
+                def add(path):
+                    """Add a file, or a directory tree, under its path relative to BASE_DIR."""
+                    if path.is_file():
+                        zipf.write(path, path.relative_to(BASE_DIR))
+                        return
+                    for root, _, files in os.walk(path):
+                        for file in files:
+                            file_path = Path(root) / file
+                            zipf.write(file_path, file_path.relative_to(BASE_DIR))
+
+                add(include_dir)
 
                 # Add share directory (ICU data, etc.)
                 share_dir = BASE_DIR / "share"
                 if share_dir.exists():
-                    for root, _, files in os.walk(share_dir):
-                        for file in files:
-                            file_path = Path(root) / file
-                            arcname = file_path.relative_to(BASE_DIR)
-                            zipf.write(file_path, arcname)
+                    add(share_dir)
 
                 # Add all platform lib directories for current variant
                 for platform in ["mac", "ios", "visionos", "win", "linux", "wasm"]:
                     lib_dir = self.get_lib_dir(platform)
                     if lib_dir.exists():
-                        for root, _, files in os.walk(lib_dir):
-                            for file in files:
-                                file_path = Path(root) / file
-                                arcname = file_path.relative_to(BASE_DIR)
-                                zipf.write(file_path, arcname)
+                        add(lib_dir)
                     else:
                         colored_print(f"Warning: {platform} library directory not found",
                                     Colors.WARNING)
+
+                # wasm graphite archives can't be compiled against or linked without
+                # the emdawnwebgpu package and metadata.json next to lib/.
+                if self.variant == "graphite":
+                    for extra in [self.emdawnwebgpu_dir(), self.wasm_graphite_root() / "metadata.json"]:
+                        if extra.exists():
+                            add(extra)
+                        else:
+                            colored_print(f"Warning: {extra} not found", Colors.WARNING)
 
             colored_print(f"Created zip archive at {zip_path}", Colors.OKGREEN)
         except Exception as e:

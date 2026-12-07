@@ -41,6 +41,14 @@ function(json_list out key)
   set(${out} "${items}" PARENT_SCOPE)
 endfunction()
 
+# Link the archives of the configuration the metadata describes: its defines
+# must match the objects, so Debug defines can't be mixed with Release archives.
+string(JSON SKIA_CONFIG GET "${METADATA}" config)
+set(SKIA_LIB_DIR "${SKIA_WASM_DIR}/lib/${SKIA_CONFIG}")
+if(NOT IS_DIRECTORY "${SKIA_LIB_DIR}")
+  message(FATAL_ERROR "${SKIA_LIB_DIR} not found (metadata.json describes a ${SKIA_CONFIG} build).")
+endif()
+
 json_list(SKIA_CFLAGS cflags)
 json_list(SKIA_DEFINES defines)
 json_list(SKIA_LIBRARIES libraries)
@@ -56,7 +64,7 @@ set(EMDAWNWEBGPU_PORT "${SKIA_WASM_DIR}/emdawnwebgpu/emdawnwebgpu.port.py")
 target_compile_options(example PRIVATE "--use-port=${EMDAWNWEBGPU_PORT}")
 
 foreach(lib ${SKIA_LIBRARIES})
-  target_link_libraries(example PRIVATE "${SKIA_WASM_DIR}/lib/Release/${lib}")
+  target_link_libraries(example PRIVATE "${SKIA_LIB_DIR}/${lib}")
 endforeach()
 target_link_options(example PRIVATE
   "--use-port=${EMDAWNWEBGPU_PORT}"

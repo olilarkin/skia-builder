@@ -117,6 +117,14 @@ jobs:
             variant: gpu
             arch: "wasm32"
             config: Release
+          # Graphite on WebGPU via emdawnwebgpu (patches/wasm-graphite, chrome/m158+).
+          # Experimental: its patches fail on older branches without blocking the release.
+          - os: ubuntu-latest
+            platform: wasm
+            variant: graphite
+            arch: "wasm32"
+            config: Release
+            experimental: true
 
           # ARM64 platforms (later)
           # - os: ubuntu-24.04-arm
@@ -149,6 +157,7 @@ jobs:
           #   variant: cpu
           #   arch: ""
     runs-on: ${{ matrix.os }}
+    continue-on-error: ${{ matrix.experimental == true }}
     env:
       SKIA_BRANCH: ${{ inputs.skia_branch || 'chrome/m144' }}
     outputs:
@@ -497,6 +506,7 @@ jobs:
             ./skia-build-win-x64-gpu-md-debug/skia-build-win-x64-gpu-md-debug.zip
             ./skia-build-linux-x64-gpu-release/skia-build-linux-x64-gpu-release.zip
             ./skia-build-wasm-wasm32-gpu-release/skia-build-wasm-wasm32-gpu-release.zip
+            ./skia-build-wasm-wasm32-graphite-release/skia-build-wasm-wasm32-graphite-release.zip
             ./Skia.xcframework/Skia.xcframework.zip
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

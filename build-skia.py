@@ -198,6 +198,30 @@ skia_enable_pdf = false
 skia_enable_skparagraph = true
 """
 
+# wasm "graphite" variant: Graphite on WebGPU through emdawnwebgpu (no Ganesh,
+# no WebGL, no Dawn native). Appended after PLATFORM_GN_ARGS["wasm"] and
+# RELEASE_GN_ARGS: when GN args repeat, the last assignment wins.
+# skia_emdawnwebgpu_dir is added at runtime. Needs patches/wasm-graphite/.
+WASM_GRAPHITE_GN_ARGS = """
+skia_enable_ganesh = false
+skia_enable_graphite = true
+skia_use_dawn = true
+skia_use_webgl = false
+skia_use_webgpu = true
+# Threads need SharedArrayBuffer, which only cross-origin isolated pages get.
+skia_wasm_enable_pthreads = false
+# m152+ enables PartitionAlloc for clang; consumers would see undefined raw_ptr symbols.
+skia_use_partition_alloc = false
+# FreeType/libpng/libjpeg use setjmp: compile SjLj as wasm exceptions.
+extra_cflags = ["-sSUPPORT_LONGJMP=wasm"]
+# The patched Dawn backend is not built with -Werror upstream.
+werror = false
+# libgrapheme instead of ICU: no ~8 MB library or icudtl.dat to ship to browsers.
+skia_use_icu = false
+skia_use_client_icu = false
+skia_use_libgrapheme = true
+"""
+
 # Platform-specific GN args
 PLATFORM_GN_ARGS = {
     "mac": """
@@ -409,8 +433,9 @@ class SkiaBuildScript:
         parser.add_argument("-config", choices=["Debug", "Release"], default="Release", help="Build configuration")
         parser.add_argument("-archs", help="Target architectures (comma-separated)")
         parser.add_argument("-branch", help="Skia Git branch to checkout", default="main")
-        parser.add_argument("-variant", choices=["cpu", "gpu"], default="gpu",
-                           help="Build variant: cpu (no GPU) or gpu (with Graphite/Dawn)")
+        parser.add_argument("-variant", choices=["cpu", "gpu", "graphite"], default="gpu",
+                           help="Build variant: cpu (no GPU), gpu (Graphite/Dawn; Ganesh/WebGL on wasm) "
+                                "or graphite (wasm only: Graphite on WebGPU via emdawnwebgpu)")
         parser.add_argument("-target", choices=["device", "simulator", "all"], default="all",
                            help="Build target for iOS/visionOS: device, simulator, or all")
         parser.add_argument("-crt", choices=["MT", "MD"], default="MT",
@@ -443,6 +468,9 @@ class SkiaBuildScript:
 
         self.branch = args.branch
         self.variant = args.variant
+        if self.variant == "graphite" and self.platform != "wasm":
+            colored_print("Error: -variant graphite is only supported for wasm.", Colors.FAIL)
+            sys.exit(1)
         self.target = args.target
         self.crt = args.crt
         self.mac_min_version = args.mac_min_version
@@ -483,6 +511,17 @@ class SkiaBuildScript:
             if arch not in valid_archs[self.platform]:
                 colored_print(f"Invalid architecture for {self.platform}: {arch}", Colors.FAIL)
                 sys.exit(1)
+
+    def uses_libgrapheme(self):
+        """wasm graphite always uses libgrapheme; other builds follow USE_LIBGRAPHEME."""
+        return USE_LIBGRAPHEME or self.variant == "graphite"
+
+    def libs(self):
+        """Skia libraries to build and package for the current platform/variant."""
+        libs = LIBS[self.platform]
+        if self.uses_libgrapheme():
+            libs = [lib.replace("skunicode_icu", "skunicode_libgrapheme") for lib in libs]
+        return libs
 
     def build_tmp_dir(self, arch):
         """Get the intermediate ninja/GN output directory for an arch."""
@@ -526,17 +565,22 @@ class SkiaBuildScript:
         colored_print("Syncing Deps...", Colors.OKBLUE)
         subprocess.run([sys.executable, "tools/git-sync-deps"], check=True)
 
+    def variant_gn_args(self):
+        """Platform, variant and shared release GN args (before config/arch args)."""
+        if self.variant == "cpu":
+            gn_args = PLATFORM_GN_ARGS_CPU[self.platform] + CPU_ONLY_GN_ARGS
+        else:
+            gn_args = PLATFORM_GN_ARGS[self.platform]
+        gn_args += RELEASE_GN_ARGS
+        if self.variant == "graphite":
+            gn_args += WASM_GRAPHITE_GN_ARGS
+        return gn_args
+
     def generate_gn_args(self, arch: str):
         output_dir = self.build_tmp_dir(arch)
-        gn_args = BASIC_GN_ARGS
-
-        # Use CPU or GPU platform-specific args based on variant
-        if self.variant == "cpu":
-            gn_args += PLATFORM_GN_ARGS_CPU[self.platform]
-            gn_args += CPU_ONLY_GN_ARGS
-        else:
-            gn_args += PLATFORM_GN_ARGS[self.platform]
-        gn_args += RELEASE_GN_ARGS
+        gn_args = BASIC_GN_ARGS + self.variant_gn_args()
+        if self.variant == "graphite":
+            gn_args += f'skia_emdawnwebgpu_dir = "{self.emdawnwebgpu_dir().as_posix()}"\n'
 
         if self.config == 'Debug':
             gn_args += "is_debug = true\n"
@@ -673,7 +717,7 @@ class SkiaBuildScript:
         output_dir = self.build_tmp_dir(arch)
         
         # Get the list of libraries for the current platform
-        libs_to_build = LIBS[self.platform]
+        libs_to_build = self.libs()
         
         # On Windows, ninja expects targets without the .lib extension
         if self.platform == "win":
@@ -724,7 +768,7 @@ class SkiaBuildScript:
         dest_dir.mkdir(parents=True, exist_ok=True)
 
         # Copy the libraries
-        for lib in LIBS[self.platform]:
+        for lib in self.libs():
             # M149+ wasm toolchain emits lib<name>.wasm.a; copy to lib<name>.a for compatibility.
             if self.platform == "wasm" and lib.endswith('.a'):
                 src_file = src_dir / f"{lib[:-2]}.wasm.a"
@@ -946,7 +990,7 @@ class SkiaBuildScript:
 
     def package_icu_data(self, dest_dir):
         """Copy ICU data file (icudtl.dat) to package directory."""
-        if USE_LIBGRAPHEME:
+        if self.uses_libgrapheme():
             colored_print("Skipping ICU data packaging (using libgrapheme)", Colors.OKBLUE)
             return
 
@@ -1057,6 +1101,150 @@ if (skia_use_angle) {
         content = content[:anchor.end()] + f"{anchor.group(1)}{flag}\n" + content[anchor.end():]
         cmake_utils.write_text(content)
         colored_print("Disabled Dawn C++ modules (DAWN_SUPPORTS_CXX_MODULES=OFF)", Colors.OKGREEN)
+
+    # --- wasm "graphite" variant -------------------------------------------------
+    # Graphite on WebGPU in the browser, following React Native Skia's approach:
+    # Skia compiles against emdawnwebgpu (Dawn's Emscripten bindings, generated
+    # from the Dawn revision Skia pins) and Dawn native is neither built nor
+    # linked. See patches/wasm-graphite/README.md.
+
+    def wasm_graphite_root(self):
+        """build/wasm-graphite: holds lib/, emdawnwebgpu/ and metadata.json."""
+        return self.get_lib_dir("wasm").parent
+
+    def emdawnwebgpu_dir(self):
+        return self.wasm_graphite_root() / "emdawnwebgpu"
+
+    def emscripten_dir(self):
+        return SKIA_SRC_DIR / "third_party" / "externals" / "emsdk" / "upstream" / "emscripten"
+
+    def apply_wasm_graphite_patches(self):
+        """Apply patches/wasm-graphite/*.patch in sorted order; fail if any is stale."""
+        patches_dir = Path(__file__).resolve().parent / "patches" / "wasm-graphite"
+        os.chdir(SKIA_SRC_DIR)
+        for patch_file in sorted(patches_dir.glob("*.patch")):
+            already = subprocess.run(["git", "apply", "--check", "--reverse", str(patch_file)],
+                                     capture_output=True, text=True)
+            if already.returncode == 0:
+                colored_print(f"  {patch_file.name} already applied, skipping.", Colors.OKCYAN)
+                continue
+            result = subprocess.run(["git", "apply", str(patch_file)], capture_output=True, text=True)
+            if result.returncode != 0:
+                colored_print(f"Error: {patch_file.name} does not apply to this Skia checkout:\n"
+                              f"{result.stderr}The wasm graphite patches target chrome/m158.", Colors.FAIL)
+                sys.exit(1)
+            colored_print(f"  Applied {patch_file.name}", Colors.OKGREEN)
+
+    def build_emdawnwebgpu_package(self):
+        """Generate the emdawnwebgpu package from the pinned Dawn checkout.
+
+        Reproduces Dawn's emdawnwebgpu_pkg CMake target without configuring Dawn:
+        generate the headers and JS tables from dawn.json, compute the struct
+        layouts with Emscripten, and lay the files out next to the port file that
+        em++ takes with --use-port. Python port of buildEmdawnwebgpuPackage() in
+        React Native Skia's packages/skia/scripts/wasm-configuration.ts."""
+        colored_print("Generating the emdawnwebgpu package...", Colors.OKBLUE)
+        externals = SKIA_SRC_DIR / "third_party" / "externals"
+        dawn = externals / "dawn"
+        emscripten = self.emscripten_dir()
+        if not (emscripten / "em++").exists():
+            subprocess.run([sys.executable, str(ACTIVATE_EMSDK_PATH)], cwd=SKIA_SRC_DIR, check=True)
+        if not (emscripten / "em++").exists():
+            colored_print(f"Error: no Emscripten in {emscripten}", Colors.FAIL)
+            sys.exit(1)
+
+        def python(args):
+            subprocess.run([sys.executable] + [str(a) for a in args], cwd=dawn, check=True)
+
+        gen = TMP_DIR / "emdawnwebgpu-gen"
+        shutil.rmtree(gen, ignore_errors=True)
+        gen.mkdir(parents=True)
+        python(["generator/dawn_json_generator.py",
+                "--template-dir", "generator/templates",
+                "--output-dir", gen,
+                "--dawn-json", "src/dawn/dawn.json",
+                "--wire-json", "src/dawn/dawn_wire.json",
+                # Dawn's own copies are gclient deps that Skia's checkout lacks.
+                "--jinja2-path", externals / "jinja2",
+                "--markupsafe-path", externals / "markupsafe",
+                "--targets", "emdawnwebgpu_headers,emdawnwebgpu_js"])
+
+        # The JS library reads and writes the C structs by offset: Emscripten
+        # compiles webgpu.h for both pointer sizes to compute them.
+        em_gen = gen / "src" / "emdawnwebgpu"
+        struct_info = {}
+        for bits in (32, 64):
+            output = em_gen / f"webgpu_generated_struct_info{bits}.json"
+            python([emscripten / "tools" / "gen_struct_info.py", "-q",
+                    em_gen / "struct_info_webgpu.json",
+                    f"-I={em_gen / 'include'}"] + (["--wasm64"] if bits == 64 else []) + [f"-o={output}"])
+            struct_info[bits] = output
+        snippet = lambda part: dawn / "src" / "emdawnwebgpu" / "snippets" / f"library_webgpu_struct_info_part{part}.txt"
+        python(["src/emdawnwebgpu/concat.py", em_gen / "library_webgpu_generated_struct_info.js",
+                snippet(1), struct_info[32], snippet(2), struct_info[64], snippet(3)])
+
+        dest = self.emdawnwebgpu_dir()
+        shutil.rmtree(dest, ignore_errors=True)
+        # The hand-written half: the JS library, its C++ glue and the port file.
+        shutil.copytree(dawn / "third_party" / "emdawnwebgpu" / "pkg", dest)
+        shutil.copytree(dawn / "src" / "emdawnwebgpu" / "pkg", dest, dirs_exist_ok=True)
+
+        def copy(src, *to):
+            d = dest.joinpath(*to)
+            d.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(src, d / Path(src).name)
+
+        dawn_header = lambda name: dawn / "include" / "webgpu" / name
+        copy(em_gen / "include" / "webgpu" / "webgpu.h", "webgpu", "include", "webgpu")
+        copy(dawn_header("webgpu_glfw.h"), "webgpu", "include", "webgpu")
+        for name in ["library_webgpu_enum_tables.js", "library_webgpu_generated_struct_info.js",
+                     "library_webgpu_generated_sig_info.js"]:
+            copy(em_gen / name, "webgpu", "src")
+        for name in ["webgpu_cpp.h", "webgpu_cpp_chained_struct.h"]:
+            copy(em_gen / "include" / "webgpu" / name, "webgpu_cpp", "include", "webgpu")
+        copy(dawn_header("webgpu_enum_class_bitmasks.h"), "webgpu_cpp", "include", "webgpu")
+        copy(em_gen / "include" / "dawn" / "webgpu_cpp_print.h", "webgpu_cpp", "include", "dawn")
+        colored_print(f"emdawnwebgpu package in {dest}", Colors.OKGREEN)
+
+    def write_wasm_graphite_metadata(self, arch):
+        """Record what a consumer must match: Emscripten release, flags and defines.
+
+        They change the layout of Skia's types and the features of the objects."""
+        import json
+
+        def git_head(path):
+            return subprocess.run(["git", "rev-parse", "HEAD"], cwd=path, capture_output=True,
+                                  text=True, check=True).stdout.strip()
+
+        out = self.build_tmp_dir(arch)
+        defines = set()
+        for target in ["//modules/svg:svg", "//modules/skottie:skottie", "//modules/skparagraph:skparagraph"]:
+            desc = subprocess.run(["./bin/gn", "desc", str(out), target, "defines", "--format=json"],
+                                  cwd=SKIA_SRC_DIR, capture_output=True, text=True, check=True).stdout
+            # gn prints warnings about unused args before the JSON.
+            data = json.loads(desc[desc.index("{"):])
+            defines.update(d for d in data.get(target, {}).get("defines", [])
+                           if not d.startswith("SKIA_IMPLEMENTATION"))
+        version_file = self.emscripten_dir() / "emscripten-version.txt"
+        patches_dir = Path(__file__).resolve().parent / "patches" / "wasm-graphite"
+        metadata = {
+            "skia": {
+                "branch": self.branch,
+                "commit": git_head(SKIA_SRC_DIR),
+                "patches": sorted(p.name for p in patches_dir.glob("*.patch")),
+            },
+            "dawn": {"commit": git_head(SKIA_SRC_DIR / "third_party" / "externals" / "dawn")},
+            "emscripten": json.loads(version_file.read_text()),
+            "config": self.config,
+            "cflags": ["-std=c++20", "-fno-exceptions", "-fno-rtti", "-sSUPPORT_LONGJMP=wasm"],
+            "defines": sorted(defines),
+            # Linking needs the JS half of WebGPU from the emdawnwebgpu port file.
+            "ldflags": ["--use-port=emdawnwebgpu/emdawnwebgpu.port.py", "-sSUPPORT_LONGJMP=wasm"],
+            "libraries": self.libs(),
+        }
+        path = self.wasm_graphite_root() / "metadata.json"
+        path.write_text(json.dumps(metadata, indent=2) + "\n")
+        colored_print(f"Wrote {path}", Colors.OKGREEN)
 
     def package_generated_dawn_headers(self, build_dir, dest_dir):
         """Copy generated Dawn headers from build output to package.
@@ -1259,11 +1447,7 @@ if (skia_use_angle) {
             colored_print(f"Warning: Failed to download GN: {e}", Colors.WARNING)
 
     def generate_gn_args_summary(self, arch: str):
-        if self.variant == "cpu":
-            gn_args = BASIC_GN_ARGS + PLATFORM_GN_ARGS_CPU[self.platform] + CPU_ONLY_GN_ARGS
-        else:
-            gn_args = BASIC_GN_ARGS + PLATFORM_GN_ARGS[self.platform]
-        gn_args += RELEASE_GN_ARGS
+        gn_args = BASIC_GN_ARGS + self.variant_gn_args()
         gn_args += f"""
         is_debug = {"true" if self.config == 'Debug' else "false"}
         is_official_build = {"false" if self.config == 'Debug' else "true"}
@@ -1396,6 +1580,10 @@ if (skia_use_angle) {
 
         self.sync_deps()
         self.apply_patches()
+        if self.variant == "graphite":
+            self.apply_wasm_graphite_patches()
+            # GN compiles Graphite against these headers, so they come first.
+            self.build_emdawnwebgpu_package()
         self.patch_dawn_crt_runtime()
         self.patch_dawn_disable_cxx_modules()
         self.patch_angle_build_gn()
@@ -1441,6 +1629,8 @@ if (skia_use_angle) {
             self.package_generated_dawn_headers(build_dir, BASE_DIR / "include")
 
         self.write_gn_args_summary()
+        if self.variant == "graphite":
+            self.write_wasm_graphite_metadata(self.archs[0])
 
         colored_print(f"Build completed successfully for {self.platform} {self.config} configuration with architectures: {', '.join(self.archs)}", Colors.OKGREEN)
         if hasattr(self, 'create_zip_all') and self.create_zip_all:
@@ -1464,34 +1654,40 @@ if (skia_use_angle) {
         try:
             import zipfile
             with zipfile.ZipFile(zip_path, 'w', zipfile.ZIP_DEFLATED) as zipf:
-                # Add include directory
-                for root, _, files in os.walk(include_dir):
-                    for file in files:
-                        file_path = Path(root) / file
-                        arcname = file_path.relative_to(BASE_DIR)
-                        zipf.write(file_path, arcname)
+                def add(path):
+                    """Add a file, or a directory tree, under its path relative to BASE_DIR."""
+                    if path.is_file():
+                        zipf.write(path, path.relative_to(BASE_DIR))
+                        return
+                    for root, _, files in os.walk(path):
+                        for file in files:
+                            file_path = Path(root) / file
+                            zipf.write(file_path, file_path.relative_to(BASE_DIR))
+
+                add(include_dir)
 
                 # Add share directory (ICU data, etc.)
                 share_dir = BASE_DIR / "share"
                 if share_dir.exists():
-                    for root, _, files in os.walk(share_dir):
-                        for file in files:
-                            file_path = Path(root) / file
-                            arcname = file_path.relative_to(BASE_DIR)
-                            zipf.write(file_path, arcname)
+                    add(share_dir)
 
                 # Add all platform lib directories for current variant
                 for platform in ["mac", "ios", "visionos", "win", "linux", "wasm"]:
                     lib_dir = self.get_lib_dir(platform)
                     if lib_dir.exists():
-                        for root, _, files in os.walk(lib_dir):
-                            for file in files:
-                                file_path = Path(root) / file
-                                arcname = file_path.relative_to(BASE_DIR)
-                                zipf.write(file_path, arcname)
+                        add(lib_dir)
                     else:
                         colored_print(f"Warning: {platform} library directory not found",
                                     Colors.WARNING)
+
+                # wasm graphite archives can't be compiled against or linked without
+                # the emdawnwebgpu package and metadata.json next to lib/.
+                if self.variant == "graphite":
+                    for extra in [self.emdawnwebgpu_dir(), self.wasm_graphite_root() / "metadata.json"]:
+                        if extra.exists():
+                            add(extra)
+                        else:
+                            colored_print(f"Warning: {extra} not found", Colors.WARNING)
 
             colored_print(f"Created zip archive at {zip_path}", Colors.OKGREEN)
         except Exception as e:

@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Skia Graphite on WebGPU</title>
+  <style>
+    html, body { margin: 0; height: 100%; background: #111; color: #ddd; font: 14px system-ui, sans-serif; }
+    #canvas { display: block; width: 100vw; height: 100vh; }
+    #status { position: fixed; left: 12px; bottom: 12px; padding: 6px 10px; background: #000a; border-radius: 6px; }
+  </style>
+</head>
+<body>
+  <canvas id="canvas"></canvas>
+  <div id="status">Loading…</div>
+  <script type="module">
+    const status = document.getElementById('status');
+    const show = (text) => { status.textContent = text; };
+
+    if (!navigator.gpu) {
+      show('This browser has no WebGPU (navigator.gpu is missing).');
+    } else {
+      try {
+        const adapter = await navigator.gpu.requestAdapter();
+        if (!adapter) throw new Error('no WebGPU adapter');
+        const device = await adapter.requestDevice();
+        device.lost.then((info) => show(`GPU device lost: ${info.message}`));
+        device.onuncapturederror = (e) => console.error('WebGPU error:', e.error.message);
+
+        const createModule = (await import('./example.js')).default;
+        const Module = await createModule();
+        const bgra = navigator.gpu.getPreferredCanvasFormat() === 'bgra8unorm' ? 1 : 0;
+        const rc = Module._start(Module.WebGPU.importJsDevice(device), bgra);
+        if (rc !== 0) throw new Error(`start() returned ${rc}`);
+        show('Skia Graphite on WebGPU');
+      } catch (e) {
+        console.error(e);
+        show(`Error: ${e.message}`);
+      }
+    }
+  </script>
+</body>
+</html>

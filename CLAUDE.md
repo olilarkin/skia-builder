@@ -20,7 +20,8 @@ python3 build-skia.py ios                          # iOS (arm64 + x86_64 simulat
 python3 build-skia.py visionos                     # visionOS (arm64)
 python3 build-skia.py win                          # Windows x64
 python3 build-skia.py linux                        # Linux x64
-python3 build-skia.py wasm                         # WebAssembly
+python3 build-skia.py wasm                         # WebAssembly (Ganesh/WebGL)
+python3 build-skia.py wasm -variant graphite -branch chrome/m158  # WebAssembly, Graphite on WebGPU
 python3 build-skia.py xcframework                  # Apple XCFramework (macOS + iOS)
 
 # Options
@@ -39,6 +40,7 @@ py -3 build-skia.py win -config Release -branch chrome/m130
 make skia-mac           # Build macOS libraries
 make skia-ios           # Build iOS libraries
 make skia-wasm          # Build WASM libraries
+make skia-wasm-graphite # Build WASM Graphite/WebGPU libraries (chrome/m158)
 make skia-xcframework   # Build XCFramework
 make example-mac        # Build and run example (./example/build-mac/example)
 make example-wasm       # Build WASM example
@@ -67,6 +69,7 @@ build/
 ├── win-gpu-md/lib/    # Windows libraries (/MD dynamic CRT, built with -crt MD)
 ├── linux/lib/         # Linux libraries
 ├── wasm/lib/          # WASM libraries
+├── wasm-graphite/     # WASM Graphite: lib/, emdawnwebgpu/, metadata.json
 └── xcframework/       # XCFramework output
 ```
 
@@ -76,6 +79,16 @@ build/
 - `EXCLUDE_DEPS` lists Skia dependencies to skip during sync
 - `-crt {MT,MD}` selects the Windows CRT linkage (default MT). MD outputs to `win-gpu-md/` dirs and CI publishes them as `skia-build-win-x64-gpu-md-*.zip`. `patch_dawn_crt_runtime()` rewrites Skia's `third_party/dawn/cmake_utils.py` (MultiThreaded vs MultiThreadedDLL) to match, bidirectionally, since the checkout is shared between MT/MD builds
 - Windows GPU builds enable ANGLE (`skia_use_angle=true`, except arm64 where GL is off). `libEGL.dll`/`libGLESv2.dll` + import libs are copied next to the Skia libs; ANGLE headers are packaged to `build/include/angle/`
+
+## WASM Graphite (WebGPU)
+
+`-variant graphite` (wasm only) builds Graphite's Dawn backend against **emdawnwebgpu**, Dawn's Emscripten bindings, instead of Dawn native: the browser provides WebGPU. Approach and patches come from React Native Skia (MIT); see `patches/wasm-graphite/README.md`.
+- `apply_wasm_graphite_patches()` applies `patches/wasm-graphite/*.patch` in sorted order and fails if one does not apply. They target `chrome/m158`.
+- `build_emdawnwebgpu_package()` generates `build/wasm-graphite/emdawnwebgpu/` from Skia's pinned Dawn before `gn gen`; GN's `skia_emdawnwebgpu_dir` points at it.
+- `WASM_GRAPHITE_GN_ARGS` is appended last (GN keeps the last value of a repeated arg): Ganesh/WebGL off, Dawn on, no pthreads, `-sSUPPORT_LONGJMP=wasm`.
+- `metadata.json` records the Emscripten version, cflags, defines and ldflags a consumer must match. Link with `--use-port=emdawnwebgpu/emdawnwebgpu.port.py`.
+- The default `-variant gpu` wasm build is Ganesh/WebGL; it compiles Graphite core but no Graphite GPU backend.
+- In CI it is an `experimental` matrix job (`continue-on-error`), so on branches its patches don't fit it fails without blocking the release.
 
 ## visionOS Support
 

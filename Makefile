@@ -16,7 +16,7 @@ EMSDK_PATH = $(SKIA_SRC_DIR)/third_party/externals/emsdk
 
 HTTP_PORT = 8080
 
-.PHONY: skia-mac skia-ios skia-wasm skia-linux clean example-mac example-wasm serve-wasm skia-xcframework skia-spm example-mac-graphite example-linux-graphite
+.PHONY: skia-mac skia-ios skia-wasm skia-wasm-graphite skia-linux clean example-mac example-wasm serve-wasm skia-xcframework skia-spm example-mac-graphite example-linux-graphite
 
 # Default target
 all: skia-mac example-mac
@@ -30,6 +30,10 @@ skia-ios:
 
 skia-wasm:
 	$(SKIA_BUILDER) wasm
+
+# Graphite on WebGPU for the browser (patches target chrome/m158)
+skia-wasm-graphite:
+	$(SKIA_BUILDER) wasm -variant graphite -branch chrome/m158
 
 # Build XCFramework combining iOS and macOS libraries
 skia-xcframework:

@@ -1017,6 +1017,31 @@ if (skia_use_angle) {
             cmake_utils.write_text(new_content)
             colored_print(f"Dawn CMake CRT set to {runtime} (ABSL_MSVC_STATIC_RUNTIME={absl})", Colors.OKGREEN)
 
+    def patch_dawn_disable_cxx_modules(self):
+        """Disable Dawn's C++20 module target (dawncpp_module) on Windows.
+
+        Since ~M156 Dawn enables it whenever clang-scan-deps is found, but CMake
+        cannot scan modules through the clang-cl driver, so configure fails with
+        'dawncpp_module has C++ sources that may use modules'. Pre-seeding the
+        DAWN_SUPPORTS_CXX_MODULES cache variable skips Dawn's detection."""
+        if self.platform != "win" or self.variant != "gpu":
+            return
+        cmake_utils = SKIA_SRC_DIR / "third_party" / "dawn" / "cmake_utils.py"
+        if not cmake_utils.exists():
+            return
+        content = cmake_utils.read_text()
+        flag = 'win_cfgs.append("-DDAWN_SUPPORTS_CXX_MODULES=OFF")'
+        if flag in content:
+            return
+        anchor = re.search(r'^(\s*)win_cfgs\.append\("-DABSL_MSVC_STATIC_RUNTIME=(?:ON|OFF)"\)\n',
+                           content, re.M)
+        if not anchor:
+            colored_print("Warning: could not disable Dawn C++ modules (anchor not found)", Colors.WARNING)
+            return
+        content = content[:anchor.end()] + f"{anchor.group(1)}{flag}\n" + content[anchor.end():]
+        cmake_utils.write_text(content)
+        colored_print("Disabled Dawn C++ modules (DAWN_SUPPORTS_CXX_MODULES=OFF)", Colors.OKGREEN)
+
     def package_generated_dawn_headers(self, build_dir, dest_dir):
         """Copy generated Dawn headers from build output to package.
         Falls back to copying from existing macOS build if headers not found locally."""
@@ -1340,6 +1365,7 @@ if (skia_use_angle) {
         self.sync_deps()
         self.apply_patches()
         self.patch_dawn_crt_runtime()
+        self.patch_dawn_disable_cxx_modules()
         self.patch_angle_build_gn()
 
         if "universal" in self.archs or self.xcframework:

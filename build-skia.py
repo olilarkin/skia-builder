@@ -507,7 +507,10 @@ class SkiaBuildScript:
     def setup_depot_tools(self):
         if not DEPOT_TOOLS_PATH.exists():
             subprocess.run(["git", "clone", DEPOT_TOOLS_URL, str(DEPOT_TOOLS_PATH)], check=True)
-        os.environ["PATH"] = f"{DEPOT_TOOLS_PATH}:{os.environ['PATH']}"
+        # Append (not prepend) so a system ninja wins over depot_tools' ninja
+        # wrapper, which needs depot_tools to be bootstrapped (python-bin/python3)
+        # and otherwise fails silently with "python3_bin_reldir.txt not found".
+        os.environ["PATH"] = f"{os.environ['PATH']}{os.pathsep}{DEPOT_TOOLS_PATH}"
 
     def sync_deps(self):
         os.chdir(SKIA_SRC_DIR)

@@ -5,10 +5,10 @@ on:
   workflow_dispatch:
     inputs:
       skia_branch:
-        description: 'Skia branch to build (e.g., chrome/m156)'
+        description: 'Skia branch to build (e.g., chrome/m158)'
         required: false
         type: string
-        default: 'chrome/m156'
+        default: 'chrome/m158'
       platforms:
         description: 'Platforms to build (comma-separated, or "all")'
         required: false
@@ -41,7 +41,7 @@ on:
         default: ''
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}-${{ inputs.skia_branch || 'chrome/m156' }}-${{ inputs.platforms || 'all' }}-${{ inputs.skip_release && 'skip-release' || 'release' }}
+  group: ${{ github.workflow }}-${{ github.ref }}-${{ inputs.skia_branch || 'chrome/m158' }}-${{ inputs.platforms || 'all' }}-${{ inputs.skip_release && 'skip-release' || 'release' }}
   cancel-in-progress: true
 
 env:
@@ -159,7 +159,7 @@ jobs:
     runs-on: ${{ matrix.os }}
     continue-on-error: ${{ matrix.experimental == true }}
     env:
-      SKIA_BRANCH: ${{ inputs.skia_branch || 'chrome/m156' }}
+      SKIA_BRANCH: ${{ inputs.skia_branch || 'chrome/m158' }}
     outputs:
       skia_branch: ${{ steps.skia_branch.outputs.skia_branch }}
     steps:

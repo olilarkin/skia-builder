@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       release_tag:
-        description: 'Release tag to download artifacts from (e.g., chrome/m156)'
+        description: 'Release tag to download artifacts from (e.g., chrome/m158)'
         required: true
         type: string
       upload_to_release:

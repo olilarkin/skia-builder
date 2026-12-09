@@ -1059,19 +1059,22 @@ if (skia_use_angle) {
     def patch_dawn_crt_runtime(self):
         """Set Dawn's CMake CRT flags to match -crt.
 
-        Skia hardcodes /MT (MultiThreaded) for Dawn's CMake build. The rewrite is
-        deterministic in both directions because the Skia checkout is shared
-        between MT and MD builds."""
+        Skia hardcodes /MT (MultiThreaded) for Dawn's CMake build. Debug builds
+        need the debug CRT (/MTd, /MDd) like the rest of Skia, or the linker
+        rejects the mix (_ITERATOR_DEBUG_LEVEL and RuntimeLibrary mismatch). The
+        rewrite is deterministic in every direction because the Skia checkout is
+        shared between MT/MD and Release/Debug builds."""
         if self.platform != "win" or self.variant != "gpu":
             return
         cmake_utils = SKIA_SRC_DIR / "third_party" / "dawn" / "cmake_utils.py"
         if not cmake_utils.exists():
             colored_print(f"Warning: {cmake_utils} not found; cannot set Dawn CRT", Colors.WARNING)
             return
-        runtime = "MultiThreadedDLL" if self.crt == "MD" else "MultiThreaded"
+        runtime = "MultiThreaded" + ("Debug" if self.config == "Debug" else "") + \
+                  ("DLL" if self.crt == "MD" else "")
         absl = "OFF" if self.crt == "MD" else "ON"
         content = cmake_utils.read_text()
-        new_content = re.sub(r'-DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded(?:DLL)?',
+        new_content = re.sub(r'-DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded(?:Debug)?(?:DLL)?',
                              f'-DCMAKE_MSVC_RUNTIME_LIBRARY={runtime}', content)
         new_content = re.sub(r'-DABSL_MSVC_STATIC_RUNTIME=(?:ON|OFF)',
                              f'-DABSL_MSVC_STATIC_RUNTIME={absl}', new_content)

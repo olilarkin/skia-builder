@@ -191,6 +191,10 @@ skia_use_gl = true
 skia_use_icu = {"false" if USE_LIBGRAPHEME else "true"}
 skia_use_libgrapheme = {"true" if USE_LIBGRAPHEME else "false"}
 
+# m152+ enables PartitionAlloc for clang. The archives don't ship its runtime,
+# so consumers would see undefined raw_ptr / PartitionAddressSpace symbols.
+skia_use_partition_alloc = false
+
 skia_enable_graphite = true
 skia_enable_svg = true
 skia_enable_skottie = true
@@ -210,8 +214,6 @@ skia_use_webgl = false
 skia_use_webgpu = true
 # Threads need SharedArrayBuffer, which only cross-origin isolated pages get.
 skia_wasm_enable_pthreads = false
-# m152+ enables PartitionAlloc for clang; consumers would see undefined raw_ptr symbols.
-skia_use_partition_alloc = false
 # FreeType/libpng/libjpeg use setjmp: compile SjLj as wasm exceptions.
 extra_cflags = ["-sSUPPORT_LONGJMP=wasm"]
 # The patched Dawn backend is not built with -Werror upstream.

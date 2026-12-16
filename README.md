@@ -91,9 +91,19 @@ py -3 build-skia.py -config Release -branch chrome/m129 -crt MD win
 
 In CI, MD builds are published as separate zips: `skia-build-win-x64-gpu-md-release.zip` and `skia-build-win-x64-gpu-md-debug.zip` (the existing MT artifact names are unchanged).
 
+### ARM64
+
+Pass `-archs arm64` to build Windows on ARM libraries. They are cross-compiled from an x64 host, so the Visual Studio "MSVC ARM64 build tools" component must be installed. Output goes to `build/win-gpu/lib/<config>/arm64/` (or `win-gpu-md` with `-crt MD`), next to the x64 libs.
+
+```bash
+py -3 build-skia.py -config Release -archs arm64 win
+```
+
+arm64 builds have no OpenGL, so Ganesh uses Direct3D and Graphite uses Dawn (D3D11/D3D12); ANGLE is not built or packaged. In CI they are published as `skia-build-win-arm64-gpu-{release,debug}.zip` and `skia-build-win-arm64-gpu-md-{release,debug}.zip`.
+
 ### ANGLE
 
-Windows GPU builds enable ANGLE (`skia_use_angle=true`). The Windows packages include `libEGL.dll`/`libGLESv2.dll` and their import libs (`libEGL.dll.lib`/`libGLESv2.dll.lib`) alongside the Skia libraries, plus the ANGLE headers (EGL, GLES2/3, KHR) under `include/angle/` — add that directory to your include paths to use `<EGL/egl.h>` etc. The ANGLE DLLs are self-contained, so the same DLLs work with both MT and MD packages.
+Windows x64 GPU builds enable ANGLE (`skia_use_angle=true`). The Windows packages include `libEGL.dll`/`libGLESv2.dll` and their import libs (`libEGL.dll.lib`/`libGLESv2.dll.lib`) alongside the Skia libraries, plus the ANGLE headers (EGL, GLES2/3, KHR) under `include/angle/` — add that directory to your include paths to use `<EGL/egl.h>` etc. The ANGLE DLLs are self-contained, so the same DLLs work with both MT and MD packages.
 
 ## CI / GitHub Actions
 

@@ -30,6 +30,7 @@ python3 build-skia.py <platform> -branch chrome/m130  # Specific Skia branch
 python3 build-skia.py <platform> --shallow        # Shallow clone
 python3 build-skia.py <platform> -archs x86_64,arm64  # Specific architectures
 python3 build-skia.py win -crt MD                 # Windows dynamic CRT (/MD; default MT)
+python3 build-skia.py win -archs arm64             # Windows on ARM (cross-compiled from x64)
 python3 build-skia.py mac -mac-min-version 12.0   # Override macOS deployment target (also: -ios-min-version, -visionos-min-version)
 
 # Windows (use py -3 or the build-win.sh helper)
@@ -81,6 +82,7 @@ build/
 - `MAC_MIN_VERSION` / `IOS_MIN_VERSION` / `VISIONOS_MIN_VERSION` are the default deployment targets, overridable with `-mac-min-version` etc. They are applied to the GN build via `-target` flags and to Dawn's CMake sub-build via `MACOSX_DEPLOYMENT_TARGET` / `SKIA_IOS_MIN_VERSION` / `SKIA_VISIONOS_MIN_VERSION` env vars (the latter two read by code that `patches/apply_dawn_ios_visionos.py` injects) — Dawn otherwise inherits the build host's OS as its minimum (gh issue #13)
 - `EXCLUDE_DEPS` lists Skia dependencies to skip during sync
 - `-crt {MT,MD}` selects the Windows CRT linkage (default MT). MD outputs to `win-gpu-md/` dirs and CI publishes them as `skia-build-win-x64-gpu-md-*.zip`. `patch_dawn_crt_runtime()` rewrites Skia's `third_party/dawn/cmake_utils.py` (MultiThreaded vs MultiThreadedDLL) to match, bidirectionally, since the checkout is shared between MT/MD builds
+- Windows arm64 (`-archs arm64`) is cross-compiled from an x64 host (needs the VS ARM64 build tools), into `win-gpu[-md]/lib/<config>/arm64/`. Skia's GN adds `--target=arm64-windows` itself, but its Dawn CMake sub-build doesn't, so `patch_dawn_windows_arm64_target()` injects `--target=arm64-pc-windows-msvc` into `cmake_utils.py` for arm64, and points CMake at the host's (not the target's) SDK `rc.exe`/`mt.exe`, since arm64 binaries can't run on x64. A Dawn CMake dir configured before that patch caches the old rc.exe: delete `build/tmp/skia/win_*_arm64_*/cmake_dawn`. CI runs it on `windows-2022` as `skia-build-win-arm64-gpu[-md]-*.zip`
 - Windows GPU builds enable ANGLE (`skia_use_angle=true`, except arm64 where GL is off). `libEGL.dll`/`libGLESv2.dll` + import libs are copied next to the Skia libs; ANGLE headers are packaged to `build/include/angle/`
 
 ## WASM Graphite (WebGPU)

@@ -1104,6 +1104,50 @@ if (skia_use_angle) {
         cmake_utils.write_text(content)
         colored_print("Disabled Dawn C++ modules (DAWN_SUPPORTS_CXX_MODULES=OFF)", Colors.OKGREEN)
 
+    def patch_dawn_windows_arm64_target(self):
+        """Let Dawn's CMake sub-build cross-compile to Windows arm64 from x64.
+
+        Two fixes to Skia's third_party/dawn/cmake_utils.py, both inert for x64:
+        1. Skia's GN config adds --target=arm64-windows for its own sources, but
+           build_dawn.py only sets CMAKE_SYSTEM_PROCESSOR=ARM64, which clang-cl
+           ignores, so Dawn would compile for x64. Add the target triple.
+        2. rc.exe/mt.exe are taken from the SDK's bin/<target_cpu> dir; the arm64
+           ones cannot run on an x64 host, which fails CMake's compiler check.
+           Their output is CPU-independent, so use the host's copies."""
+        if self.platform != "win" or self.variant != "gpu":
+            return
+        cmake_utils = SKIA_SRC_DIR / "third_party" / "dawn" / "cmake_utils.py"
+        if not cmake_utils.exists():
+            return
+        content = cmake_utils.read_text()
+        original = content
+
+        marker = "--target=arm64-pc-windows-msvc"
+        if marker not in content:
+            anchor = re.search(r'^(\s*)win_cfgs\.append\("-DABSL_MSVC_STATIC_RUNTIME=(?:ON|OFF)"\)\n',
+                               content, re.M)
+            if anchor:
+                indent = anchor.group(1)
+                injected = (f'{indent}if args.is_clang and args.target_cpu == "arm64":\n'
+                            f'{indent}  win_cxx.append("{marker}")\n')
+                content = content[:anchor.end()] + injected + content[anchor.end():]
+            else:
+                colored_print("Warning: could not set Dawn arm64 target (anchor not found)", Colors.WARNING)
+
+        host_cpu_expr = ('("arm64" if __import__("platform").machine().upper() '
+                         'in ("ARM64", "AARCH64") else "x64")')
+        for tool in ("rc.exe", "mt.exe"):
+            pattern = re.compile(r'args\.target_cpu,(\s*)"' + re.escape(tool) + '"')
+            if pattern.search(content):
+                content = pattern.sub(lambda m: f'{host_cpu_expr},{m.group(1)}"{tool}"', content)
+            elif f'{host_cpu_expr},' not in content:
+                colored_print(f"Warning: could not point Dawn at host {tool} (pattern not found)",
+                              Colors.WARNING)
+
+        if content != original:
+            cmake_utils.write_text(content)
+            colored_print("Dawn CMake: arm64 target triple and host rc/mt tools patched", Colors.OKGREEN)
+
     # --- wasm "graphite" variant -------------------------------------------------
     # Graphite on WebGPU in the browser, following React Native Skia's approach:
     # Skia compiles against emdawnwebgpu (Dawn's Emscripten bindings, generated
@@ -1411,8 +1455,11 @@ if (skia_use_angle) {
                 fetch_command.extend(["--depth", "1"])
             fetch_command.extend(["origin", self.branch])
             subprocess.run(fetch_command, check=True)
-            subprocess.run(["git", "checkout", self.branch], check=True)
-            subprocess.run(["git", "reset", "--hard", f"origin/{self.branch}"], check=True)
+            # Check out what was just fetched. A shallow clone's fetch refspec only
+            # covers its original branch, so origin/<branch> may not exist and
+            # `git checkout <branch>` cannot find another branch. -f discards
+            # local changes (earlier patches), as reset --hard did.
+            subprocess.run(["git", "checkout", "-f", "-B", self.branch, "FETCH_HEAD"], check=True)
         colored_print("Skia repository setup complete.", Colors.OKGREEN)
 
     def setup_gn_for_windows_arm64(self):
@@ -1588,6 +1635,7 @@ if (skia_use_angle) {
             self.build_emdawnwebgpu_package()
         self.patch_dawn_crt_runtime()
         self.patch_dawn_disable_cxx_modules()
+        self.patch_dawn_windows_arm64_target()
         self.patch_angle_build_gn()
 
         if "universal" in self.archs or self.xcframework:
